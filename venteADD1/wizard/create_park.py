@@ -270,6 +270,12 @@ class CreatParkWizard(models.Model):
                                  'fleet_date_inst': date.today(),
                                  'fleet_dossier_devis': self.devis_dossier.sale_dossier,
                                  'fleet_devis_id': self.devis_dossier.id,}
+                            # Le premier bon (créé ci-dessus) facture déjà la 1re période :
+                            # on la marque comme facturée pour que l'anti-doublon de la
+                            # facturation automatique (factautomatique) ne la refacture pas
+                            # au prochain relevé de compteurs.
+                            if first_devis and 'fact_date_derniere_facturation' in self.env['fleet.vehicle']._fields:
+                                vals['fact_date_derniere_facturation'] = date.today()
                             parc_id1 = self.env['fleet.vehicle'].create(vals)
                             vals = {
                                  'num_serie': list_numer_serie[number],

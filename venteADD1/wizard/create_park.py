@@ -275,7 +275,8 @@ class CreatParkWizard(models.Model):
                             # facturation automatique (factautomatique) ne la refacture pas
                             # au prochain relevé de compteurs.
                             if first_devis and 'fact_date_derniere_facturation' in self.env['fleet.vehicle']._fields:
-                                vals['fact_date_derniere_facturation'] = date.today()
+                                vals['fact_date_derniere_facturation'] = max(
+                                    date.today(), self.devis_dossier.sale_date_Facture or date.today())
                             parc_id1 = self.env['fleet.vehicle'].create(vals)
                             vals = {
                                  'num_serie': list_numer_serie[number],

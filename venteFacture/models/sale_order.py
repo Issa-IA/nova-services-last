@@ -76,6 +76,7 @@ class SaleMoveHeritfacture(models.Model):
 
         deja_traitees = SaleOrder
         total_invoices = 0
+        total_bloques = 0
 
         for contrat in contrats:
             new_date = contrat.sale_date_Facture + relativedelta(months=contrat.sale_periode)
@@ -96,30 +97,43 @@ class SaleMoveHeritfacture(models.Model):
                 continue
 
             # 3) ANTI-DOUBLON : une seule facture par contrat et par période.
-            #    S'il reste plusieurs bons en attente pour le même contrat (ex. un bon
-            #    d'un relevé précédent jamais facturé), on ne facture que le plus récent
-            #    et on écarte les autres en le signalant, au lieu de tout facturer.
-            commandes = commandes.sorted(lambda s: (s.create_date, s.id), reverse=True)
-            a_facturer, ecartees = commandes[:1], commandes[1:]
-            if ecartees:
-                msg = _(
-                    "Facturation maintenance : %(nb)s bon(s) en attente en double pour ce "
-                    "dossier (%(bons)s). Seul %(garde)s a été facturé ; les autres ont été "
-                    "écartés et sont à vérifier puis annuler."
-                ) % {
-                    'nb': len(ecartees),
-                    'bons': ', '.join(ecartees.mapped('name')),
-                    'garde': a_facturer.name,
+            #    S'il reste plusieurs bons en attente pour le même contrat, on ne peut
+            #    pas savoir automatiquement s'il s'agit d'un doublon (même période) ou
+            #    de périodes différentes jamais facturées. On ne facture donc AUCUN
+            #    de ces bons : ils restent dans « Commande maintenance à facturer » et
+            #    une activité « À faire » est créée sur le dossier pour décision manuelle.
+            if len(commandes) > 1:
+                commandes = commandes.sorted(lambda s: (s.create_date, s.id))
+                noms = ', '.join(commandes.mapped('name'))
+                dossier = contrat.sale_dossier or contrat.name
+                resume = _("Doublon facturation maintenance – %(dossier)s : %(bons)s à vérifier") % {
+                    'dossier': dossier,
+                    'bons': noms,
                 }
+                msg = _(
+                    "Facturation maintenance bloquée : %(nb)s bons en attente pour ce dossier "
+                    "(%(bons)s). Aucun n'a été facturé automatiquement. Vérifiez s'il s'agit "
+                    "d'un doublon (même période) ou de périodes différentes, puis facturez ou "
+                    "annulez chaque bon manuellement."
+                ) % {'nb': len(commandes), 'bons': noms}
                 contrat.message_post(body=msg)
-                for so in ecartees:
+                for so in commandes:
                     so.message_post(body=_(
-                        "Bon écarté de la facturation automatique : doublon de %s pour le "
-                        "dossier %s. À vérifier puis annuler."
-                    ) % (a_facturer.name, contrat.sale_dossier or contrat.name))
-                # sortis des prochains passages pour ne pas être refacturés plus tard
-                ecartees.write({'sale_bon_facture_ok': True})
+                        "Bon non facturé automatiquement : plusieurs bons en attente pour le "
+                        "dossier %(dossier)s (%(bons)s). À vérifier."
+                    ) % {'dossier': dossier, 'bons': noms})
+                deja_signale = contrat.activity_ids.filtered(lambda a: a.summary == resume)
+                if not deja_signale:
+                    contrat.activity_schedule(
+                        'mail.mail_activity_data_todo',
+                        summary=resume,
+                        note=msg,
+                        user_id=self.env.uid,
+                    )
+                total_bloques += 1
+                continue
 
+            a_facturer = commandes
             self.env['account.move'].create({
                 'ref': a_facturer.client_order_ref,
                 'move_type': 'out_invoice',
@@ -132,5 +146,8 @@ class SaleMoveHeritfacture(models.Model):
             a_facturer.write({'invoice_status': 'invoiced', 'sale_bon_facture_ok': True})
             total_invoices += 1
 
-        _logger.info("Facturation maintenance : %s facture(s) créée(s).", total_invoices)
+        _logger.info(
+            "Facturation maintenance : %s facture(s) créée(s), %s dossier(s) bloqué(s) pour doublon.",
+            total_invoices, total_bloques,
+        )
         return total_invoices

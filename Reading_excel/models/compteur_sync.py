@@ -8,8 +8,9 @@ on met à jour :
      (listboncommandefleet), utilisée par l'impression de la facture ;
   3. la ligne « copies supplémentaires » de la commande de maintenance ;
   4. la même ligne sur la ou les factures encore en brouillon.
-Une facture déjà comptabilisée n'est jamais modifiée : un message est posté
-dans son historique pour signaler l'écart.
+Si la facture est déjà comptabilisée, seule la fiche matériel est corrigée
+(pour la prochaine période) : la commande et la facture ne bougent pas et un
+message est posté dans l'historique de la facture pour signaler l'écart.
 """
 from markupsafe import Markup
 
@@ -108,15 +109,31 @@ class CompteurSyncMixin(models.AbstractModel):
             ('create_date', '>=', dernier_releve.create_date),
         ], order='id desc', limit=1)
         if bon:
-            bon[cfg['diff']] = diff
-            self._sync_commande_et_factures(cfg, bon)
+            self._sync_commande_et_factures(cfg, bon, diff)
 
-    # -----------------------------------------------------------------
-    def _sync_commande_et_factures(self, cfg, bon):
+    # ------------------------------------------------------------------
+    def _sync_commande_et_factures(self, cfg, bon, diff):
         commande = bon.devis_id
         contrat = bon.fleet_id.fleet_devis_id
         if not commande or not contrat:
+            bon[cfg['diff']] = diff
             return
+
+        # Facture déjà comptabilisée : on ne touche ni à la commande ni à la facture,
+        # sinon la commande afficherait moins que ce qui a été facturé.
+        factures = commande.invoice_ids.filtered(lambda m: m.move_type == 'out_invoice')
+        comptabilisees = factures.filtered(lambda m: m.state == 'posted')
+        if comptabilisees:
+            for move in comptabilisees:
+                move.message_post(body=Markup('<b>%s</b>') % _(
+                    "Attention : le relevé %(label)s du matériel %(fleet)s a été corrigé "
+                    "après comptabilisation de cette facture (pages %(label)s : %(old)s → %(new)s). "
+                    "La facture n'a pas été modifiée : remettez-la en brouillon puis "
+                    "réenregistrez le relevé, ou faites un avoir.",
+                    label=cfg['label'], fleet=bon.fleet_id.display_name,
+                    old=bon[cfg['diff']], new=diff))
+            return
+        bon[cfg['diff']] = diff
 
         # Pages totales du dossier dans cette commande, moins le forfait du contrat
         bons_dossier = commande.sale_commande_fleet_ids.filtered(
@@ -137,7 +154,7 @@ class CompteurSyncMixin(models.AbstractModel):
                     produit=produit.display_name))
             return
 
-        ancienne_qte = ligne_cmd.product_uom_qty
+        ancienne_qte = int(ligne_cmd.product_uom_qty)
         if ancienne_qte == qte_sup:
             return
         ligne_cmd.product_uom_qty = qte_sup
@@ -145,24 +162,17 @@ class CompteurSyncMixin(models.AbstractModel):
         lignes_facture = self.env['account.move.line'].search([
             ('sale_line_ids', 'in', ligne_cmd.ids),
             ('move_id.move_type', '=', 'out_invoice'),
+            ('move_id.state', '=', 'draft'),
         ])
         for move in lignes_facture.move_id:
             lignes = lignes_facture.filtered(lambda l: l.move_id == move)
-            if move.state == 'draft':
-                move.write({'invoice_line_ids': [
-                    Command.update(l.id, {'quantity': qte_sup}) for l in lignes]})
-                move.message_post(body=_(
-                    "Correction de compteur %(label)s : « %(produit)s » passe de %(old)s à "
-                    "%(new)s. Pensez à renvoyer la facture au client si elle avait déjà été envoyée.",
-                    label=cfg['label'], produit=produit.display_name,
-                    old=ancienne_qte, new=qte_sup))
-            else:
-                move.message_post(body=Markup('<b>%s</b>') % _(
-                    "Attention : correction de compteur %(label)s après comptabilisation. "
-                    "« %(produit)s » devrait être de %(new)s au lieu de %(old)s. "
-                    "Remettez la facture en brouillon puis réenregistrez le relevé, ou faites un avoir.",
-                    label=cfg['label'], produit=produit.display_name,
-                    old=ancienne_qte, new=qte_sup))
+            move.write({'invoice_line_ids': [
+                Command.update(l.id, {'quantity': qte_sup}) for l in lignes]})
+            move.message_post(body=_(
+                "Correction de compteur %(label)s : « %(produit)s » passe de %(old)s à "
+                "%(new)s. Pensez à renvoyer la facture au client si elle avait déjà été envoyée.",
+                label=cfg['label'], produit=produit.display_name,
+                old=ancienne_qte, new=qte_sup))
 
     def _trouver_ligne_dossier(self, commande, contrat, produit):
         """Ligne du produit située sous la section « Dossier N°… » du contrat."""

@@ -11,14 +11,18 @@ class SaleStateHerit(models.Model):
 
     def _has_posted_customer_invoice(self):
         """Vrai si la commande a au moins une facture client validée
-        (hors brouillon, annulée ou entièrement extournée)."""
+        (hors brouillon et annulée) qui n'est pas entièrement compensée
+        par des avoirs validés."""
         self.ensure_one()
-        return any(
-            move.move_type == 'out_invoice'
-            and move.state == 'posted'
-            and move.payment_state != 'reversed'
-            for move in self.invoice_ids
-        )
+        posted = self.invoice_ids.filtered(
+            lambda m: m.state == 'posted' and m.move_type in ('out_invoice', 'out_refund'))
+        if not posted.filtered(lambda m: m.move_type == 'out_invoice'):
+            return False
+        if not posted.filtered(lambda m: m.move_type == 'out_refund'):
+            return True
+        # Avoirs en négatif : le total net doit rester positif
+        total = sum(posted.mapped('amount_total_signed'))
+        return self.company_id.currency_id.compare_amounts(total, 0.0) > 0
 
     def _update_invoiced_state(self):
         """Passe la commande en « Facturé » quand elle a une facture validée

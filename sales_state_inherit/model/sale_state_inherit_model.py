@@ -11,12 +11,12 @@ class SaleStateHerit(models.Model):
 
     def _has_posted_customer_invoice(self):
         """Vrai si la commande a au moins une facture client validée
-        (hors brouillon et annulée) qui n'est pas entièrement compensée
-        par des avoirs validés."""
+        (hors brouillon, annulée et simple facture d'acompte) qui n'est pas
+        entièrement compensée par des avoirs validés."""
         self.ensure_one()
         posted = self.invoice_ids.filtered(
             lambda m: m.state == 'posted' and m.move_type in ('out_invoice', 'out_refund'))
-        if not posted.filtered(lambda m: m.move_type == 'out_invoice'):
+        if not posted.filtered(lambda m: m.move_type == 'out_invoice' and not m._is_downpayment()):
             return False
         if not posted.filtered(lambda m: m.move_type == 'out_refund'):
             return True
@@ -25,15 +25,14 @@ class SaleStateHerit(models.Model):
         return self.company_id.currency_id.compare_amounts(total, 0.0) > 0
 
     def _update_invoiced_state(self):
-        """Passe la commande en « Facturé » quand elle a une facture validée
-        et qu'il ne reste rien à facturer ; la repasse en « Validé » si plus
-        aucune facture validée n'existe. Fonctionne même si la commande est
-        verrouillée."""
+        """Passe la commande en « Facturé » dès qu'elle a une facture validée
+        (hors acompte) ; la repasse en « Validé » si plus aucune facture
+        validée n'existe. Fonctionne même si la commande est verrouillée."""
         for order in self.sudo():
             if order.state not in ('sale', 'invoiced'):
                 continue
             has_invoice = order._has_posted_customer_invoice()
-            if order.state == 'sale' and has_invoice and order.invoice_status != 'to invoice':
+            if order.state == 'sale' and has_invoice:
                 order.state = 'invoiced'
             elif order.state == 'invoiced' and not has_invoice:
                 order.state = 'sale'

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Affiche l'étape « Facturé » dans la barre de statut des commandes -->
+    <record id="view_order_form_statusbar_invoiced" model="ir.ui.view">
+        <field name="name">sale.order.form.statusbar.invoiced</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/field[@name='state']" position="attributes">
+                <attribute name="statusbar_visible">draft,sent,sale,invoiced</attribute>
+            </xpath>
+        </field>
+    </record>
+</odoo>

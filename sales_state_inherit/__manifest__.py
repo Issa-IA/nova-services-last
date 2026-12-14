@@ -4,14 +4,15 @@
     "name": "sale state",
     "summary": """
         sales""",
-    'version': '18.0.1.0.0',
+    'version': '18.0.1.1.0',
     "license": "AGPL-3",
     'category': 'Novatec',
     "author":
     "shayma",
     "website": "",
-    "depends": ["mail", "uom","base", "sale"],
+    "depends": ["mail", "uom", "base", "sale", "account"],
     "data": [
+        "views/sale_order_views.xml",
     ],
     "demo": [""],
     "development_status": "Beta",
